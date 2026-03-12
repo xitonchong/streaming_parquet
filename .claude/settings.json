@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s \"http://localhost:8000/api/data?page=0&pageSize=5\" -v)",
+      "Bash(curl -s \"http://localhost:8000/api/data?page=0&pageSize=3\")",
+      "Bash(python3 -m json.tool)"
+    ]
+  }
+}
