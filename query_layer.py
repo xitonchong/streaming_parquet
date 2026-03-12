@@ -20,14 +20,26 @@ def build_where(filters: dict):
     return " AND ".join(conditions)
 
 
-def query_parquet_chunked(chunk_size: int = 5000):
+def query_parquet_chunked(chunk_size: int = 5000, filters: dict = None):
     offset = 0
+    filters = filters or {}
     while True:
-        df = query_parquet({}, columns=None, offset=offset, limit=chunk_size)
+        df = query_parquet(filters, columns=None, offset=offset, limit=chunk_size)
         if df.empty:
             break
         yield df
         offset += chunk_size
+
+
+def stream_csv(chunk_size: int = 5000, filters: dict = None):
+    """Stream CSV data row by row for memory-efficient export."""
+    first_chunk = True
+    for df in query_parquet_chunked(chunk_size=chunk_size, filters=filters):
+        if first_chunk:
+            yield df.to_csv(index=False)
+            first_chunk = False
+        else:
+            yield df.to_csv(index=False, header=False)
 
 
 def query_parquet(filters: dict, columns: list, offset: int, limit: int) -> pd.DataFrame:
