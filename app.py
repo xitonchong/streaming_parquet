@@ -1,16 +1,17 @@
 from fastapi import FastAPI, Query, BackgroundTasks, HTTPException
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from typing import Literal
+from typing import Literal, Optional
 from datetime import datetime
 from pathlib import Path
 import json
 import uuid
-import os
 import tempfile
 import threading
 import time
-from query_layer import query_parquet, query_parquet_chunked, stream_csv, conn as db_conn
+
+from models import DataRequest, ColumnFilter, SortItem
+from query_layer import query_parquet, query_parquet_chunked, get_total_count
 import uvicorn
 
 # Export job storage and temp directory
@@ -22,10 +23,9 @@ export_jobs: dict = {}
 jobs_lock = threading.Lock()
 
 
-
-app = FastAPI() 
+app = FastAPI()
 origins = [
-    "http://localhost:8000", 
+    "http://localhost:8000",
     "http://localhost:4200"
 ]
 
@@ -37,34 +37,41 @@ app.add_middleware(
 )
 
 
-@app.get("/api/data")
-async def get_data(
-    page: int = 1,
-    pageSize: int = 1000,
-    filterModel: str = None,
-    sortModel: str= None
-):
-    offset = (page - 1) * pageSize  # Fix: 1-based pagination
-    # filters = parse_filters(filterModel)
+@app.post("/api/data")
+async def get_data(request: DataRequest):
+    """
+    Fetch paginated data with optional filtering and sorting.
 
-    df = query_parquet({}, columns=None, offset=offset, limit=pageSize)
-    total = get_total_count()  # Get actual total count
+    Uses AG Grid filter/sort model format.
+    """
+    offset = (request.page - 1) * request.pageSize
+
+    df = query_parquet(
+        filter_model=request.filterModel,
+        sort_model=request.sortModel,
+        columns=None,
+        offset=offset,
+        limit=request.pageSize
+    )
+
+    total = get_total_count(filter_model=request.filterModel)
+
     # Use pandas to_json which handles NaN properly, then parse back
     rows = json.loads(df.to_json(orient="records"))
+
     return {
         "totalRows": total,
         "rows": rows,
     }
 
 
-def get_total_count() -> int:
-    """Get total row count from parquet files."""
-    result = db_conn.execute("SELECT COUNT(*) FROM read_parquet('data/**/*.parquet')").fetchone()
-    return result[0] if result else 0
-
-
-
-def write_export_file(job_id: str, file_path: Path, format: str):
+def write_export_file(
+    job_id: str,
+    file_path: Path,
+    format: str,
+    filter_model: Optional[dict[str, ColumnFilter]] = None,
+    sort_model: Optional[list[SortItem]] = None
+):
     """Background task to write export data to file."""
     try:
         with jobs_lock:
@@ -74,7 +81,11 @@ def write_export_file(job_id: str, file_path: Path, format: str):
         with open(file_path, "w") as f:
             if format == "csv":
                 first_chunk = True
-                for df in query_parquet_chunked(chunk_size=5000):
+                for df in query_parquet_chunked(
+                    chunk_size=5000,
+                    filter_model=filter_model,
+                    sort_model=sort_model
+                ):
                     if first_chunk:
                         f.write(df.to_csv(index=False))
                         first_chunk = False
@@ -86,7 +97,11 @@ def write_export_file(job_id: str, file_path: Path, format: str):
             else:  # json
                 f.write("[")
                 first = True
-                for chunk in query_parquet_chunked(chunk_size=5000):
+                for chunk in query_parquet_chunked(
+                    chunk_size=5000,
+                    filter_model=filter_model,
+                    sort_model=sort_model
+                ):
                     if not first:
                         f.write(",")
                     # Use pandas to_json which handles NaN properly
@@ -120,38 +135,51 @@ def cleanup_old_exports(max_age_hours: int = 1):
     for file_path in EXPORT_DIR.glob("*"):
         if now - file_path.stat().st_mtime > max_age_hours * 3600:
             file_path.unlink(missing_ok=True)
-            # Also remove from job store
             job_id = file_path.stem.split("_")[0]
             with jobs_lock:
                 export_jobs.pop(job_id, None)
 
 
+class ExportRequest(DataRequest):
+    """Export request extends DataRequest with format."""
+    format: Literal["json", "csv"] = "csv"
+
+
 @app.post("/api/data/export")
 async def start_export(
     background_tasks: BackgroundTasks,
-    format: Literal["json", "csv"] = Query(default="csv", description="Export format: csv or json")
+    request: ExportRequest
 ):
-    """Start an export job. Returns job_id to check status and download."""
-    # Cleanup old exports first
+    """
+    Start an export job with optional filters and sorting.
+    Returns job_id to check status and download.
+    """
     cleanup_old_exports()
 
     job_id = str(uuid.uuid4())[:8]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{job_id}_{timestamp}.{format}"
+    filename = f"{job_id}_{timestamp}.{request.format}"
     file_path = EXPORT_DIR / filename
 
     with jobs_lock:
         export_jobs[job_id] = {
             "job_id": job_id,
             "status": "pending",
-            "format": format,
-            "filename": f"export_{timestamp}.{format}",
+            "format": request.format,
+            "filename": f"export_{timestamp}.{request.format}",
             "file_path": str(file_path),
             "created_at": datetime.now().isoformat(),
             "rows_written": 0
         }
 
-    background_tasks.add_task(write_export_file, job_id, file_path, format)
+    background_tasks.add_task(
+        write_export_file,
+        job_id,
+        file_path,
+        request.format,
+        request.filterModel,
+        request.sortModel
+    )
 
     return {
         "job_id": job_id,

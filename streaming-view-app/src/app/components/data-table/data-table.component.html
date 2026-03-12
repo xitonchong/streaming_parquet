@@ -1,7 +1,12 @@
 <div class="data-table-container">
   <!-- Header with title and export buttons -->
   <div class="header">
-    <h1>Data Viewer</h1>
+    <div class="header-left">
+      <h1>Data Viewer</h1>
+      @if (hasActiveFilters) {
+        <button class="btn btn-clear" (click)="clearFilters()">Clear Filters</button>
+      }
+    </div>
     <div class="export-buttons">
       <button
         class="btn btn-export"
@@ -68,6 +73,8 @@
       [animateRows]="true"
       [pagination]="false"
       (gridReady)="onGridReady($event)"
+      (filterChanged)="onFilterChanged($event)"
+      (sortChanged)="onSortChanged($event)"
     />
   </div>
 

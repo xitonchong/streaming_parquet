@@ -5,14 +5,22 @@ import {
   ColDef,
   GridReadyEvent,
   GridApi,
-  PaginationChangedEvent,
+  FilterChangedEvent,
+  SortChangedEvent,
   ModuleRegistry,
   ClientSideRowModelModule,
   PaginationModule,
   TextFilterModule,
   NumberFilterModule,
 } from 'ag-grid-community';
-import { DataService, ExportJob } from '../../services/data.service';
+import {
+  DataService,
+  DataRequest,
+  ExportRequest,
+  ExportJob,
+  ColumnFilter,
+  SortItem
+} from '../../services/data.service';
 
 // Register AG Grid modules
 ModuleRegistry.registerModules([
@@ -44,6 +52,10 @@ export class DataTableComponent implements OnInit, OnDestroy {
   currentPage = signal(1);
   pageSize = signal(100);
 
+  // Filter and Sort state
+  private currentFilterModel = signal<Record<string, ColumnFilter> | undefined>(undefined);
+  private currentSortModel = signal<SortItem[] | undefined>(undefined);
+
   // Export signals
   exporting = signal(false);
   exportJob = signal<ExportJob | null>(null);
@@ -72,21 +84,58 @@ export class DataTableComponent implements OnInit, OnDestroy {
     this.gridApi.sizeColumnsToFit();
   }
 
-  onPaginationChanged(event: PaginationChangedEvent) {
-    if (this.gridApi) {
-      const newPage = this.gridApi.paginationGetCurrentPage() + 1;
-      if (newPage !== this.currentPage()) {
-        this.currentPage.set(newPage);
-        this.loadData();
+  onFilterChanged(event: FilterChangedEvent) {
+    const filterModel = this.gridApi.getFilterModel();
+
+    // Convert AG Grid filter model to our format
+    if (Object.keys(filterModel).length > 0) {
+      const converted: Record<string, ColumnFilter> = {};
+      for (const [column, filter] of Object.entries(filterModel)) {
+        converted[column] = filter as ColumnFilter;
       }
+      this.currentFilterModel.set(converted);
+    } else {
+      this.currentFilterModel.set(undefined);
     }
+
+    // Reset to page 1 when filter changes
+    this.currentPage.set(1);
+    this.loadData();
+  }
+
+  onSortChanged(event: SortChangedEvent) {
+    const columnState = this.gridApi.getColumnState();
+    const sortedColumns = columnState
+      .filter(col => col.sort)
+      .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))
+      .map(col => ({
+        colId: col.colId,
+        sort: col.sort as 'asc' | 'desc'
+      }));
+
+    if (sortedColumns.length > 0) {
+      this.currentSortModel.set(sortedColumns);
+    } else {
+      this.currentSortModel.set(undefined);
+    }
+
+    // Reset to page 1 when sort changes
+    this.currentPage.set(1);
+    this.loadData();
   }
 
   loadData() {
     this.loading.set(true);
     this.error.set(null);
 
-    this.dataService.getData(this.currentPage(), this.pageSize()).subscribe({
+    const request: DataRequest = {
+      page: this.currentPage(),
+      pageSize: this.pageSize(),
+      filterModel: this.currentFilterModel(),
+      sortModel: this.currentSortModel()
+    };
+
+    this.dataService.getData(request).subscribe({
       next: (response) => {
         this.rowData.set(response.rows);
         this.totalRows.set(response.totalRows);
@@ -154,12 +203,20 @@ export class DataTableComponent implements OnInit, OnDestroy {
     this.loadData();
   }
 
-  // Export functionality
+  // Export functionality - exports with current filters/sort applied
   startExport(format: 'csv' | 'json') {
     this.exporting.set(true);
     this.exportJob.set(null);
 
-    this.dataService.startExport(format).subscribe({
+    const request: ExportRequest = {
+      page: 1,
+      pageSize: 1000000, // Large number to export all
+      filterModel: this.currentFilterModel(),
+      sortModel: this.currentSortModel(),
+      format
+    };
+
+    this.dataService.startExport(request).subscribe({
       next: (response) => {
         this.pollExportStatus(response.job_id);
       },
@@ -214,5 +271,19 @@ export class DataTableComponent implements OnInit, OnDestroy {
 
   get endRow(): number {
     return Math.min(this.currentPage() * this.pageSize(), this.totalRows());
+  }
+
+  get hasActiveFilters(): boolean {
+    return this.currentFilterModel() !== undefined;
+  }
+
+  get hasActiveSort(): boolean {
+    return this.currentSortModel() !== undefined;
+  }
+
+  clearFilters() {
+    if (this.gridApi) {
+      this.gridApi.setFilterModel(null);
+    }
   }
 }

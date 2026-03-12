@@ -7,6 +7,37 @@ export interface DataResponse {
   rows: Record<string, any>[];
 }
 
+export interface FilterCondition {
+  type: string;
+  filter?: string | number;
+  filterTo?: string | number;
+}
+
+export interface ColumnFilter {
+  filterType: string;
+  type?: string;
+  filter?: string | number;
+  filterTo?: string | number;
+  operator?: 'AND' | 'OR';
+  conditions?: FilterCondition[];
+}
+
+export interface SortItem {
+  colId: string;
+  sort: 'asc' | 'desc';
+}
+
+export interface DataRequest {
+  page: number;
+  pageSize: number;
+  filterModel?: Record<string, ColumnFilter>;
+  sortModel?: SortItem[];
+}
+
+export interface ExportRequest extends DataRequest {
+  format: 'csv' | 'json';
+}
+
 export interface ExportJob {
   job_id: string;
   status: 'pending' | 'processing' | 'ready' | 'failed';
@@ -32,16 +63,12 @@ export class DataService {
   private http = inject(HttpClient);
   private baseUrl = 'http://localhost:8000/api';
 
-  getData(page: number = 1, pageSize: number = 100): Observable<DataResponse> {
-    return this.http.get<DataResponse>(`${this.baseUrl}/data`, {
-      params: { page: page.toString(), pageSize: pageSize.toString() }
-    });
+  getData(request: DataRequest): Observable<DataResponse> {
+    return this.http.post<DataResponse>(`${this.baseUrl}/data`, request);
   }
 
-  startExport(format: 'csv' | 'json' = 'csv'): Observable<ExportStartResponse> {
-    return this.http.post<ExportStartResponse>(`${this.baseUrl}/data/export`, null, {
-      params: { format }
-    });
+  startExport(request: ExportRequest): Observable<ExportStartResponse> {
+    return this.http.post<ExportStartResponse>(`${this.baseUrl}/data/export`, request);
   }
 
   getExportStatus(jobId: string): Observable<ExportJob> {
