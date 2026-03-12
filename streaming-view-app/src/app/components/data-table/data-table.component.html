@@ -1,0 +1,146 @@
+<div class="data-table-container">
+  <!-- Header with title and export buttons -->
+  <div class="header">
+    <h1>Data Viewer</h1>
+    <div class="export-buttons">
+      <button
+        class="btn btn-export"
+        (click)="startExport('csv')"
+        [disabled]="exporting()"
+      >
+        @if (exporting() && exportJob()?.format === 'csv') {
+          <span class="spinner"></span>
+          Exporting...
+        } @else {
+          Export CSV
+        }
+      </button>
+      <button
+        class="btn btn-export"
+        (click)="startExport('json')"
+        [disabled]="exporting()"
+      >
+        @if (exporting() && exportJob()?.format === 'json') {
+          <span class="spinner"></span>
+          Exporting...
+        } @else {
+          Export JSON
+        }
+      </button>
+    </div>
+  </div>
+
+  <!-- Export progress -->
+  @if (exportJob(); as job) {
+    <div class="export-status" [class.ready]="job.status === 'ready'" [class.failed]="job.status === 'failed'">
+      @if (job.status === 'processing' || job.status === 'pending') {
+        <span>Exporting {{ job.format.toUpperCase() }}... {{ job.rows_written | number }} rows written</span>
+      } @else if (job.status === 'ready') {
+        <span>Export complete! {{ job.file_size_mb }} MB - Download started</span>
+      } @else if (job.status === 'failed') {
+        <span>Export failed: {{ job.error }}</span>
+      }
+    </div>
+  }
+
+  <!-- Error message -->
+  @if (error(); as err) {
+    <div class="error-message">
+      {{ err }}
+    </div>
+  }
+
+  <!-- Loading overlay -->
+  @if (loading()) {
+    <div class="loading-overlay">
+      <div class="spinner large"></div>
+      <span>Loading data...</span>
+    </div>
+  }
+
+  <!-- Data table -->
+  @if (!loading() && !error()) {
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            @for (col of columns(); track col) {
+              <th>{{ col }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track $index) {
+            <tr>
+              @for (col of columns(); track col) {
+                <td>{{ row[col] }}</td>
+              }
+            </tr>
+          } @empty {
+            <tr>
+              <td [attr.colspan]="columns().length" class="no-data">No data available</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pagination -->
+    <div class="pagination">
+      <div class="pagination-info">
+        <span>Showing {{ startRow() | number }} - {{ endRow() | number }} of {{ totalRows() | number }} rows</span>
+        <select class="page-size-select" (change)="changePageSize($event)">
+          @for (size of pageSizeOptions; track size) {
+            <option [value]="size" [selected]="size === pageSize()">{{ size }} per page</option>
+          }
+        </select>
+      </div>
+
+      <div class="pagination-controls">
+        <button
+          class="btn btn-page"
+          (click)="firstPage()"
+          [disabled]="currentPage() === 1"
+          title="First page"
+        >
+          &laquo;
+        </button>
+        <button
+          class="btn btn-page"
+          (click)="prevPage()"
+          [disabled]="currentPage() === 1"
+          title="Previous page"
+        >
+          &lsaquo;
+        </button>
+
+        @for (page of getVisiblePages(); track page) {
+          <button
+            class="btn btn-page"
+            [class.active]="page === currentPage()"
+            (click)="goToPage(page)"
+          >
+            {{ page }}
+          </button>
+        }
+
+        <button
+          class="btn btn-page"
+          (click)="nextPage()"
+          [disabled]="currentPage() === totalPages()"
+          title="Next page"
+        >
+          &rsaquo;
+        </button>
+        <button
+          class="btn btn-page"
+          (click)="lastPage()"
+          [disabled]="currentPage() === totalPages()"
+          title="Last page"
+        >
+          &raquo;
+        </button>
+      </div>
+    </div>
+  }
+</div>
