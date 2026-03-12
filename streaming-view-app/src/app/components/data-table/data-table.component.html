@@ -58,89 +58,68 @@
     </div>
   }
 
-  <!-- Data table -->
-  @if (!loading() && !error()) {
-    <div class="table-wrapper">
-      <table>
-        <thead>
-          <tr>
-            @for (col of columns(); track col) {
-              <th>{{ col }}</th>
-            }
-          </tr>
-        </thead>
-        <tbody>
-          @for (row of rows(); track $index) {
-            <tr>
-              @for (col of columns(); track col) {
-                <td>{{ row[col] }}</td>
-              }
-            </tr>
-          } @empty {
-            <tr>
-              <td [attr.colspan]="columns().length" class="no-data">No data available</td>
-            </tr>
-          }
-        </tbody>
-      </table>
-    </div>
+  <!-- AG Grid -->
+  <div class="grid-container">
+    <ag-grid-angular
+      class="ag-theme-balham"
+      [rowData]="rowData()"
+      [columnDefs]="columnDefs()"
+      [defaultColDef]="defaultColDef"
+      [animateRows]="true"
+      [pagination]="false"
+      (gridReady)="onGridReady($event)"
+    />
+  </div>
 
-    <!-- Pagination -->
-    <div class="pagination">
-      <div class="pagination-info">
-        <span>Showing {{ startRow() | number }} - {{ endRow() | number }} of {{ totalRows() | number }} rows</span>
-        <select class="page-size-select" (change)="changePageSize($event)">
-          @for (size of pageSizeOptions; track size) {
-            <option [value]="size" [selected]="size === pageSize()">{{ size }} per page</option>
-          }
-        </select>
-      </div>
-
-      <div class="pagination-controls">
-        <button
-          class="btn btn-page"
-          (click)="firstPage()"
-          [disabled]="currentPage() === 1"
-          title="First page"
-        >
-          &laquo;
-        </button>
-        <button
-          class="btn btn-page"
-          (click)="prevPage()"
-          [disabled]="currentPage() === 1"
-          title="Previous page"
-        >
-          &lsaquo;
-        </button>
-
-        @for (page of getVisiblePages(); track page) {
-          <button
-            class="btn btn-page"
-            [class.active]="page === currentPage()"
-            (click)="goToPage(page)"
-          >
-            {{ page }}
-          </button>
+  <!-- Custom Pagination -->
+  <div class="pagination">
+    <div class="pagination-info">
+      <span>Showing {{ startRow | number }} - {{ endRow | number }} of {{ totalRows() | number }} rows</span>
+      <select class="page-size-select" (change)="changePageSize($event)">
+        @for (size of [25, 50, 100, 250, 500]; track size) {
+          <option [value]="size" [selected]="size === pageSize()">{{ size }} per page</option>
         }
-
-        <button
-          class="btn btn-page"
-          (click)="nextPage()"
-          [disabled]="currentPage() === totalPages()"
-          title="Next page"
-        >
-          &rsaquo;
-        </button>
-        <button
-          class="btn btn-page"
-          (click)="lastPage()"
-          [disabled]="currentPage() === totalPages()"
-          title="Last page"
-        >
-          &raquo;
-        </button>
-      </div>
+      </select>
     </div>
-  }
+
+    <div class="pagination-controls">
+      <button
+        class="btn btn-page"
+        (click)="goToPage(1)"
+        [disabled]="currentPage() === 1"
+        title="First page"
+      >
+        &laquo;
+      </button>
+      <button
+        class="btn btn-page"
+        (click)="prevPage()"
+        [disabled]="currentPage() === 1"
+        title="Previous page"
+      >
+        &lsaquo;
+      </button>
+
+      <span class="page-indicator">
+        Page {{ currentPage() }} of {{ totalPages }}
+      </span>
+
+      <button
+        class="btn btn-page"
+        (click)="nextPage()"
+        [disabled]="currentPage() === totalPages"
+        title="Next page"
+      >
+        &rsaquo;
+      </button>
+      <button
+        class="btn btn-page"
+        (click)="goToPage(totalPages)"
+        [disabled]="currentPage() === totalPages"
+        title="Last page"
+      >
+        &raquo;
+      </button>
+    </div>
+  </div>
 </div>

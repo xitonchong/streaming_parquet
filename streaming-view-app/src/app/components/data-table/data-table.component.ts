@@ -1,38 +1,61 @@
-import { Component, inject, signal, computed, OnInit, OnDestroy } from '@angular/core';
+import { Component, inject, signal, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { DataService, DataResponse, ExportJob } from '../../services/data.service';
+import { AgGridAngular } from 'ag-grid-angular';
+import {
+  ColDef,
+  GridReadyEvent,
+  GridApi,
+  PaginationChangedEvent,
+  ModuleRegistry,
+  ClientSideRowModelModule,
+  PaginationModule,
+  TextFilterModule,
+  NumberFilterModule,
+} from 'ag-grid-community';
+import { DataService, ExportJob } from '../../services/data.service';
+
+// Register AG Grid modules
+ModuleRegistry.registerModules([
+  ClientSideRowModelModule,
+  PaginationModule,
+  TextFilterModule,
+  NumberFilterModule,
+]);
 
 @Component({
   selector: 'app-data-table',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, AgGridAngular],
   templateUrl: './data-table.component.html',
   styleUrl: './data-table.component.css'
 })
 export class DataTableComponent implements OnInit, OnDestroy {
   private dataService = inject(DataService);
+  private gridApi!: GridApi;
 
   // Data signals
-  rows = signal<Record<string, any>[]>([]);
-  columns = signal<string[]>([]);
-  totalRows = signal(0);
+  rowData = signal<any[]>([]);
+  columnDefs = signal<ColDef[]>([]);
   loading = signal(false);
   error = signal<string | null>(null);
+  totalRows = signal(0);
 
-  // Pagination signals
+  // Pagination
   currentPage = signal(1);
   pageSize = signal(100);
-  pageSizeOptions = [25, 50, 100, 250, 500];
 
   // Export signals
   exporting = signal(false);
   exportJob = signal<ExportJob | null>(null);
   private exportPollInterval: any;
 
-  // Computed values
-  totalPages = computed(() => Math.ceil(this.totalRows() / this.pageSize()));
-  startRow = computed(() => (this.currentPage() - 1) * this.pageSize() + 1);
-  endRow = computed(() => Math.min(this.currentPage() * this.pageSize(), this.totalRows()));
+  // AG Grid default settings
+  defaultColDef: ColDef = {
+    sortable: true,
+    filter: true,
+    resizable: true,
+    minWidth: 100,
+  };
 
   ngOnInit() {
     this.loadData();
@@ -44,30 +67,73 @@ export class DataTableComponent implements OnInit, OnDestroy {
     }
   }
 
+  onGridReady(params: GridReadyEvent) {
+    this.gridApi = params.api;
+    this.gridApi.sizeColumnsToFit();
+  }
+
+  onPaginationChanged(event: PaginationChangedEvent) {
+    if (this.gridApi) {
+      const newPage = this.gridApi.paginationGetCurrentPage() + 1;
+      if (newPage !== this.currentPage()) {
+        this.currentPage.set(newPage);
+        this.loadData();
+      }
+    }
+  }
+
   loadData() {
     this.loading.set(true);
     this.error.set(null);
 
     this.dataService.getData(this.currentPage(), this.pageSize()).subscribe({
-      next: (response: DataResponse) => {
-        this.rows.set(response.rows);
+      next: (response) => {
+        this.rowData.set(response.rows);
         this.totalRows.set(response.totalRows);
 
-        if (response.rows.length > 0) {
-          this.columns.set(Object.keys(response.rows[0]));
+        // Auto-generate columns from first row
+        if (response.rows.length > 0 && this.columnDefs().length === 0) {
+          const cols: ColDef[] = Object.keys(response.rows[0]).map(key => ({
+            field: key,
+            headerName: this.formatHeader(key),
+            filter: this.getFilterType(response.rows[0][key]),
+          }));
+          this.columnDefs.set(cols);
         }
+
         this.loading.set(false);
+
+        // Resize columns after data loads
+        setTimeout(() => {
+          if (this.gridApi) {
+            this.gridApi.sizeColumnsToFit();
+          }
+        }, 0);
       },
       error: (err) => {
-        this.error.set('Failed to load data. Make sure the backend is running.');
+        this.error.set('Failed to load data. Make sure the backend is running on localhost:8000');
         this.loading.set(false);
         console.error('Error loading data:', err);
       }
     });
   }
 
+  private formatHeader(key: string): string {
+    return key
+      .replace(/_/g, ' ')
+      .replace(/([A-Z])/g, ' $1')
+      .replace(/^./, str => str.toUpperCase())
+      .trim();
+  }
+
+  private getFilterType(value: any): string {
+    if (typeof value === 'number') return 'agNumberColumnFilter';
+    return 'agTextColumnFilter';
+  }
+
   goToPage(page: number) {
-    if (page >= 1 && page <= this.totalPages()) {
+    const totalPages = Math.ceil(this.totalRows() / this.pageSize());
+    if (page >= 1 && page <= totalPages) {
       this.currentPage.set(page);
       this.loadData();
     }
@@ -79,14 +145,6 @@ export class DataTableComponent implements OnInit, OnDestroy {
 
   prevPage() {
     this.goToPage(this.currentPage() - 1);
-  }
-
-  firstPage() {
-    this.goToPage(1);
-  }
-
-  lastPage() {
-    this.goToPage(this.totalPages());
   }
 
   changePageSize(event: Event) {
@@ -146,26 +204,15 @@ export class DataTableComponent implements OnInit, OnDestroy {
     document.body.removeChild(link);
   }
 
-  getVisiblePages(): number[] {
-    const total = this.totalPages();
-    const current = this.currentPage();
-    const pages: number[] = [];
+  get totalPages(): number {
+    return Math.ceil(this.totalRows() / this.pageSize());
+  }
 
-    let start = Math.max(1, current - 2);
-    let end = Math.min(total, current + 2);
+  get startRow(): number {
+    return (this.currentPage() - 1) * this.pageSize() + 1;
+  }
 
-    if (end - start < 4) {
-      if (start === 1) {
-        end = Math.min(total, start + 4);
-      } else {
-        start = Math.max(1, end - 4);
-      }
-    }
-
-    for (let i = start; i <= end; i++) {
-      pages.push(i);
-    }
-
-    return pages;
+  get endRow(): number {
+    return Math.min(this.currentPage() * this.pageSize(), this.totalRows());
   }
 }
