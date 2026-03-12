@@ -10,7 +10,7 @@ import os
 import tempfile
 import threading
 import time
-from query_layer import query_parquet, query_parquet_chunked, stream_csv
+from query_layer import query_parquet, query_parquet_chunked, stream_csv, conn as db_conn
 import uvicorn
 
 # Export job storage and temp directory
@@ -39,20 +39,28 @@ app.add_middleware(
 
 @app.get("/api/data")
 async def get_data(
-    page: int = 1, 
-    pageSize: int = 1000, 
-    filterModel: str = None, 
+    page: int = 1,
+    pageSize: int = 1000,
+    filterModel: str = None,
     sortModel: str= None
-): 
-    offset = page * pageSize 
-    # filters = parse_filters(filterModel) 
+):
+    offset = (page - 1) * pageSize  # Fix: 1-based pagination
+    # filters = parse_filters(filterModel)
 
-    df = query_parquet({}, columns=None, offset=offset, limit=pageSize) 
-    total = len(df)
-    return { 
+    df = query_parquet({}, columns=None, offset=offset, limit=pageSize)
+    total = get_total_count()  # Get actual total count
+    # Use pandas to_json which handles NaN properly, then parse back
+    rows = json.loads(df.to_json(orient="records"))
+    return {
         "totalRows": total,
-        "rows": df.to_dict(orient="records"), 
+        "rows": rows,
     }
+
+
+def get_total_count() -> int:
+    """Get total row count from parquet files."""
+    result = db_conn.execute("SELECT COUNT(*) FROM read_parquet('data/**/*.parquet')").fetchone()
+    return result[0] if result else 0
 
 
 
@@ -81,7 +89,10 @@ def write_export_file(job_id: str, file_path: Path, format: str):
                 for chunk in query_parquet_chunked(chunk_size=5000):
                     if not first:
                         f.write(",")
-                    f.write(json.dumps(chunk.to_dict(orient="records"))[1:-1])
+                    # Use pandas to_json which handles NaN properly
+                    chunk_json = chunk.to_json(orient="records")
+                    # Remove outer brackets to append to array
+                    f.write(chunk_json[1:-1])
                     first = False
                     rows_written += len(chunk)
                     with jobs_lock:
